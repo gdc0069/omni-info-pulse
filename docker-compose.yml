@@ -1,0 +1,12 @@
+services:
+  omni-info-pulse:
+    build: .
+    container_name: omni-info-pulse
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${SERVER_PORT:-8787}:8787"
+    volumes:
+      - ./data:/app/data
+      - ./docs/data:/app/docs/data

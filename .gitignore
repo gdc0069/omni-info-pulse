@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.env
+data/
+*.db
+*.sqlite*
+android-app/build/
+.DS_Store
+*.log

@@ -1,0 +1,95 @@
+name: Real-Time Collect & Dual-Phone Push
+
+on:
+  schedule:
+    # 07:30 北京时间 (早报：央视+政治风向+金融+节气中医+英语+逻辑)
+    - cron: '30 23 * * *'
+    # 12:30 北京时间 (午间：必备技能+生活常识+商科前沿+科普+心理教育)
+    - cron: '30 4 * * *'
+    # 21:00 北京时间 (晚间：人情处事+社会规则+语言表达+情绪管理+优美文字+记录生活)
+    - cron: '0 13 * * *'
+    # 每 30 分钟实时监测央视/华尔街见闻/东方财富 P0 重大突发消息
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '运行模式'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - breaking
+          - morning
+          - noon
+          - evening
+          - test-push
+
+permissions:
+  contents: write
+
+concurrency:
+  group: omni-collect-push
+  cancel-in-progress: false
+
+jobs:
+  collect-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Determine execution mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_mode=${{ github.event.inputs.mode }}" >> "$GITHUB_OUTPUT"
+          else
+            case "${{ github.event.schedule }}" in
+              "30 23 * * *") echo "run_mode=morning" >> "$GITHUB_OUTPUT" ;;
+              "30 4 * * *")  echo "run_mode=noon" >> "$GITHUB_OUTPUT" ;;
+              "0 13 * * *")  echo "run_mode=evening" >> "$GITHUB_OUTPUT" ;;
+              *)             echo "run_mode=breaking" >> "$GITHUB_OUTPUT" ;;
+            esac
+          fi
+
+      - name: Run 17-Category Scraper, AI & Dual-Phone Push
+        env:
+          WEB_BASE_URL: ${{ vars.WEB_BASE_URL || format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
+          BARK_URL: ${{ secrets.BARK_URL }}
+          BARK_SOUND: ${{ secrets.BARK_SOUND }}
+          BARK_BREAKING_LEVEL: ${{ secrets.BARK_BREAKING_LEVEL }}
+          NTFY_SERVER: ${{ secrets.NTFY_SERVER }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          WECOM_WEBHOOK: ${{ secrets.WECOM_WEBHOOK }}
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          QUIET_HOURS_START: ${{ vars.QUIET_HOURS_START || '23:30' }}
+          QUIET_HOURS_END: ${{ vars.QUIET_HOURS_END || '06:30' }}
+        run: |
+          python3 -m backend.pipeline --mode "${{ steps.mode.outputs.run_mode }}"
+
+      - name: Commit updated feed.json for GitHub Pages & Redmi K70 APK
+        if: steps.mode.outputs.run_mode != 'test-push'
+        run: |
+          git config user.name "omni-info-pulse-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add docs/data/feed.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(feed): update 17-category live feed (${{ steps.mode.outputs.run_mode }})"
+            git pull --rebase origin main || true
+            git push
+          fi

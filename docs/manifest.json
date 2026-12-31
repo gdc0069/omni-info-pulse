@@ -1,0 +1,18 @@
+{
+  "name": "Omni 情报站｜17类实时资讯与记录生活",
+  "short_name": "Omni情报站",
+  "description": "17大类实时新闻抓取、重大消息推送、每日知识精编与个人生活记录本",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#1d4ed8",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
