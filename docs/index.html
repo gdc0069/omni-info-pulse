@@ -30,6 +30,10 @@
         </div>
       </div>
       <div class="header-actions">
+        <button id="liveStatusPill" class="live-pill is-live" type="button" title="点击立即刷新最新情报">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="liveStatusText">实时 30s</span>
+        </button>
         <button id="refreshBtn" class="icon-btn" type="button" aria-label="刷新最新数据" title="刷新最新数据">🔄</button>
         <button id="settingsBtn" class="icon-btn" type="button" aria-label="打开设置与同步" title="设置与同步">⚙️</button>
       </div>
@@ -173,6 +177,18 @@
           <button type="button" class="seg-btn" data-theme="light">浅色</button>
           <button type="button" class="seg-btn" data-theme="dark">深色</button>
         </div>
+      </div>
+
+      <div class="settings-block">
+        <h3>实时自动刷新频率</h3>
+        <div class="segmented segmented-5" role="radiogroup" aria-label="自动刷新频率">
+          <button type="button" class="seg-btn" data-refresh="15">15秒</button>
+          <button type="button" class="seg-btn" data-refresh="30">30秒</button>
+          <button type="button" class="seg-btn" data-refresh="60">1分钟</button>
+          <button type="button" class="seg-btn" data-refresh="180">3分钟</button>
+          <button type="button" class="seg-btn" data-refresh="0">关闭</button>
+        </div>
+        <p class="hint">连接自建云服务器时自动升级为 SSE 毫秒级推送；息屏/切后台自动省电暂停，切回前台秒刷新。</p>
       </div>
 
       <div class="settings-block">

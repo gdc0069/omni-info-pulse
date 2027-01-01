@@ -93,7 +93,7 @@ class Config:
             quiet_hours_end=os.getenv("QUIET_HOURS_END", "06:30").strip(),
             server_host=os.getenv("SERVER_HOST", "0.0.0.0").strip(),
             server_port=int(os.getenv("SERVER_PORT", "8787")),
-            breaking_poll_minutes=max(1, int(os.getenv("BREAKING_POLL_MINUTES", "3"))),
+            breaking_poll_minutes=max(1, int(os.getenv("BREAKING_POLL_MINUTES", "1"))),
             journal_sync_token=os.getenv("JOURNAL_SYNC_TOKEN", "").strip(),
             db_path=Path(os.getenv("DB_PATH", str(data_dir / "omni_pulse.db"))),
             feed_json_path=feed_path,

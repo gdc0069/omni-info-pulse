@@ -3,7 +3,10 @@ package com.gdc0069.omniinfopulse;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -32,6 +35,12 @@ public class MainActivity extends Activity {
     public static final String DEFAULT_BASE_URL = "https://gdc0069.github.io/omni-info-pulse";
 
     private WebView webView;
+    private final BroadcastReceiver feedUpdateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            triggerWebLiveRefresh();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,7 +58,7 @@ public class MainActivity extends Activity {
         bar.setBackgroundColor(Color.parseColor("#0F172A"));
 
         TextView title = new TextView(this);
-        title.setText("📡 Omni情报站 · 红米K70专属端");
+        title.setText("📡 Omni情报站 · 红米K70实时端");
         title.setTextColor(Color.WHITE);
         title.setTextSize(14f);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -101,6 +110,33 @@ public class MainActivity extends Activity {
         requestNotificationPermission();
         loadUrlFromIntent(getIntent());
         syncBackgroundService();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        IntentFilter filter = new IntentFilter(FeedPollService.ACTION_FEED_UPDATED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(feedUpdateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(feedUpdateReceiver, filter);
+        }
+        triggerWebLiveRefresh();
+    }
+
+    @Override
+    protected void onPause() {
+        try {
+            unregisterReceiver(feedUpdateReceiver);
+        } catch (Exception ignored) {}
+        super.onPause();
+    }
+
+    private void triggerWebLiveRefresh() {
+        if (webView != null) {
+            webView.post(() -> webView.evaluateJavascript(
+                    "if (window.omniAutoRefresh) window.omniAutoRefresh();", null));
+        }
     }
 
     @Override
@@ -181,12 +217,12 @@ public class MainActivity extends Activity {
         box.addView(urlEdit);
 
         TextView t2 = new TextView(this);
-        t2.setText("后台重大突发监测间隔（分钟，推荐 5）");
+        t2.setText("后台实时监测间隔（分钟，默认 1 分钟）");
         box.addView(t2);
 
         EditText minEdit = new EditText(this);
         minEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        minEdit.setText(String.valueOf(sp.getInt(KEY_POLL_MINUTES, 5)));
+        minEdit.setText(String.valueOf(sp.getInt(KEY_POLL_MINUTES, 1)));
         box.addView(minEdit);
 
         CheckBox enablePoll = new CheckBox(this);
@@ -198,7 +234,7 @@ public class MainActivity extends Activity {
                 .setTitle("红米 K70 推送与地址设置")
                 .setView(box)
                 .setPositiveButton("保存并刷新", (d, w) -> {
-                    int mins = 5;
+                    int mins = 1;
                     try {
                         mins = Math.max(1, Integer.parseInt(minEdit.getText().toString().trim()));
                     } catch (Exception ignored) {}

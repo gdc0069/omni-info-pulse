@@ -27,9 +27,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class FeedPollService extends Service {
+    public static final String ACTION_FEED_UPDATED = "com.gdc0069.omniinfopulse.FEED_UPDATED";
     private static final String CH_BREAKING = "omni_breaking_alerts";
     private static final String CH_STATUS = "omni_bg_status";
     private static final String KEY_SEEN_IDS = "seen_breaking_ids";
+    private static final String KEY_LAST_GEN = "last_generated_at";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -41,7 +43,7 @@ public class FeedPollService extends Service {
             if (!running) return;
             executor.execute(FeedPollService.this::checkBreakingOnce);
             SharedPreferences sp = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE);
-            int mins = Math.max(1, sp.getInt(MainActivity.KEY_POLL_MINUTES, 5));
+            int mins = Math.max(1, sp.getInt(MainActivity.KEY_POLL_MINUTES, 1));
             handler.postDelayed(this, mins * 60_000L);
         }
     };
@@ -136,6 +138,14 @@ public class FeedPollService extends Service {
 
         try {
             JSONObject root = new JSONObject(jsonStr);
+            String genAt = root.optString("generated_at", "");
+            String prevGen = sp.getString(KEY_LAST_GEN, "");
+            if (!genAt.isEmpty() && !genAt.equals(prevGen)) {
+                sp.edit().putString(KEY_LAST_GEN, genAt).apply();
+                Intent updated = new Intent(ACTION_FEED_UPDATED);
+                updated.setPackage(getPackageName());
+                sendBroadcast(updated);
+            }
             JSONArray breaking = root.optJSONArray("breaking");
             if (breaking == null || breaking.length() == 0) return;
 

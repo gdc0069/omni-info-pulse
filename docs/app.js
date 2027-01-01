@@ -15,14 +15,24 @@
     selectedMood: "平静",
     bookmarks: loadJson(LS_BOOKMARKS, []),
     journals: loadJson(LS_JOURNAL, []),
-    settings: loadJson(LS_SETTINGS, {
-      feedUrl: "",
-      serverToken: "",
-      gistId: "",
-      gistToken: "",
-    }),
+    settings: Object.assign(
+      {
+        feedUrl: "",
+        serverToken: "",
+        gistId: "",
+        gistToken: "",
+        autoRefreshSec: 30,
+      },
+      loadJson(LS_SETTINGS, {})
+    ),
     currentItem: null,
+    sseConnected: false,
+    isLoadingFeed: false,
+    lastGeneratedAt: "",
   };
+
+  let pollTimer = null;
+  let sseSource = null;
 
   function loadJson(key, fallback) {
     try {
@@ -87,6 +97,31 @@
     });
   }
 
+  function updateRefreshButtons() {
+    const sec = Number(state.settings.autoRefreshSec ?? 30);
+    document.querySelectorAll(".seg-btn[data-refresh]").forEach((btn) => {
+      btn.classList.toggle("is-active", Number(btn.dataset.refresh) === sec);
+    });
+    updateLivePill();
+  }
+
+  function updateLivePill() {
+    const pill = document.getElementById("liveStatusPill");
+    const txt = document.getElementById("liveStatusText");
+    if (!pill || !txt) return;
+    const sec = Number(state.settings.autoRefreshSec ?? 30);
+    if (state.sseConnected) {
+      pill.classList.add("is-live");
+      txt.textContent = "SSE 实时";
+    } else if (sec > 0) {
+      pill.classList.add("is-live");
+      txt.textContent = sec >= 60 ? `实时 ${sec / 60}分` : `实时 ${sec}s`;
+    } else {
+      pill.classList.remove("is-live");
+      txt.textContent = "手动刷新";
+    }
+  }
+
   window.addEventListener("storage", (e) => {
     if (e.key === "color-scheme") {
       document.querySelector('meta[name="color-scheme"]').content = e.newValue ?? "light dark";
@@ -110,53 +145,149 @@
     }
   }
 
-  // ---------------- Feed Loading ----------------
-  async function loadFeed(triggerServerRefresh = false) {
-    const sub = document.getElementById("statusSubtitle");
-    sub.textContent = "正在拉取 17 类最新情报…";
-
-    // Optional live refresh on self-hosted server
-    if (triggerServerRefresh && !state.settings.feedUrl) {
-      try {
-        await fetch("./api/refresh", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: "breaking", no_push: true }),
-        });
-      } catch {}
+  // ---------------- Real-Time Auto-Refresh & SSE Stream ----------------
+  function resolveStreamUrl() {
+    if (state.settings.feedUrl) {
+      if (state.settings.feedUrl.endsWith("/api/feed")) {
+        return state.settings.feedUrl.replace(/\/api\/feed$/, "/api/stream");
+      }
+      return null;
     }
+    return "./api/stream";
+  }
 
-    const urls = state.settings.feedUrl
-      ? [state.settings.feedUrl]
-      : ["./api/feed", `./data/feed.json?t=${Date.now()}`];
+  function startSSE() {
+    stopSSE();
+    const streamUrl = resolveStreamUrl();
+    if (!streamUrl || typeof EventSource === "undefined") return;
+    if (Number(state.settings.autoRefreshSec ?? 30) === 0) return;
 
-    let data = null;
-    for (const u of urls) {
-      try {
-        const res = await fetch(u, { cache: "no-store" });
-        if (res.ok) {
-          data = await res.json();
-          break;
-        }
-      } catch {}
+    try {
+      const es = new EventSource(streamUrl);
+      sseSource = es;
+      es.addEventListener("connected", () => {
+        state.sseConnected = true;
+        updateLivePill();
+      });
+      es.addEventListener("feed_updated", () => {
+        loadFeed(false, true);
+      });
+      es.onerror = () => {
+        // Static GitHub Pages has no /api/stream: close cleanly and rely on silent polling
+        state.sseConnected = false;
+        updateLivePill();
+        stopSSE();
+      };
+    } catch {
+      state.sseConnected = false;
+      updateLivePill();
     }
+  }
 
-    if (!data) {
-      data = loadJson(LS_CACHE, null);
-      if (data) showToast("当前离线，已显示最近缓存数据");
-    } else {
-      saveJson(LS_CACHE, data);
+  function stopSSE() {
+    if (sseSource) {
+      try { sseSource.close(); } catch {}
+      sseSource = null;
     }
+    state.sseConnected = false;
+    updateLivePill();
+  }
 
-    if (!data) {
-      sub.textContent = "暂无数据，请先运行抓取流水线";
+  function restartAutoRefresh() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    const sec = Number(state.settings.autoRefreshSec ?? 30);
+    updateLivePill();
+    if (sec <= 0 || document.visibilityState !== "visible") {
+      stopSSE();
       return;
     }
+    if (!sseSource) startSSE();
+    pollTimer = setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine !== false) {
+        loadFeed(false, true);
+      }
+    }, sec * 1000);
+  }
 
-    state.feed = data;
-    sub.textContent = `${data.solar_term || ""} · 更新于 ${formatTime(data.generated_at)} · 共 ${data.total_items || 0} 条`;
-    renderAll();
-    handleDeepLinkHash();
+  // ---------------- Feed Loading ----------------
+  async function loadFeed(triggerServerRefresh = false, silent = false) {
+    if (state.isLoadingFeed) return;
+    state.isLoadingFeed = true;
+    const sub = document.getElementById("statusSubtitle");
+    if (!silent) {
+      sub.textContent = "正在拉取 17 类最新情报…";
+    }
+
+    try {
+      // Optional live refresh on self-hosted server
+      if (triggerServerRefresh && !state.settings.feedUrl) {
+        try {
+          await fetch("./api/refresh", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: "breaking", no_push: true }),
+          });
+        } catch {}
+      }
+
+      const sep = state.settings.feedUrl?.includes("?") ? "&" : "?";
+      const urls = state.settings.feedUrl
+        ? [`${state.settings.feedUrl}${sep}t=${Date.now()}`]
+        : [`./api/feed?t=${Date.now()}`, `./data/feed.json?t=${Date.now()}`];
+
+      let data = null;
+      for (const u of urls) {
+        try {
+          const res = await fetch(u, { cache: "no-store" });
+          if (res.ok) {
+            data = await res.json();
+            break;
+          }
+        } catch {}
+      }
+
+      if (!data) {
+        if (!silent) {
+          data = loadJson(LS_CACHE, null);
+          if (data) showToast("当前离线，已显示最近缓存数据");
+        } else {
+          return;
+        }
+      } else {
+        saveJson(LS_CACHE, data);
+      }
+
+      if (!data) {
+        sub.textContent = "暂无数据，请先运行抓取流水线";
+        return;
+      }
+
+      const prevGen = state.lastGeneratedAt;
+      const prevIds = new Set((state.feed?.items || []).map((x) => x.id));
+      const newCount = prevIds.size
+        ? (data.items || []).filter((x) => !prevIds.has(x.id)).length
+        : 0;
+
+      // Silent auto-refresh: skip heavy DOM repaint if feed hasn't changed
+      if (silent && prevGen && data.generated_at === prevGen && newCount === 0) {
+        return;
+      }
+
+      state.feed = data;
+      state.lastGeneratedAt = data.generated_at || "";
+      sub.textContent = `${data.solar_term || ""} · 更新于 ${formatTime(data.generated_at)} · 共 ${data.total_items || 0} 条`;
+      renderAll();
+      if (!silent) {
+        handleDeepLinkHash();
+      } else if (newCount > 0) {
+        showToast(`✨ 实时自动刷新：新增 ${newCount} 条最新情报`);
+      }
+    } finally {
+      state.isLoadingFeed = false;
+    }
   }
 
   // ---------------- Rendering ----------------
@@ -713,8 +844,13 @@
     });
 
     // Header actions
+    document.getElementById("liveStatusPill").addEventListener("click", () => {
+      loadFeed(true, false);
+      showToast("正在实时同步最新情报…");
+    });
+
     document.getElementById("refreshBtn").addEventListener("click", () => {
-      loadFeed(true);
+      loadFeed(true, false);
       showToast("正在刷新最新资讯…");
     });
 
@@ -724,6 +860,7 @@
       document.getElementById("gistIdInput").value = state.settings.gistId || "";
       document.getElementById("gistTokenInput").value = state.settings.gistToken || "";
       updateThemeButtons();
+      updateRefreshButtons();
       document.getElementById("settingsDialog").showModal();
     });
 
@@ -735,17 +872,33 @@
       btn.addEventListener("click", () => applyTheme(btn.dataset.theme));
     });
 
+    document.querySelectorAll(".seg-btn[data-refresh]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.settings.autoRefreshSec = Number(btn.dataset.refresh);
+        saveJson(LS_SETTINGS, state.settings);
+        updateRefreshButtons();
+        restartAutoRefresh();
+        showToast(
+          state.settings.autoRefreshSec > 0
+            ? `已开启每 ${state.settings.autoRefreshSec} 秒实时自动刷新`
+            : "已切换为手动刷新"
+        );
+      });
+    });
+
     document.getElementById("saveSettingsBtn").addEventListener("click", () => {
-      state.settings = {
+      state.settings = Object.assign({}, state.settings, {
         feedUrl: document.getElementById("feedUrlInput").value.trim(),
         serverToken: document.getElementById("serverTokenInput").value.trim(),
         gistId: document.getElementById("gistIdInput").value.trim(),
         gistToken: document.getElementById("gistTokenInput").value.trim(),
-      };
+      });
       saveJson(LS_SETTINGS, state.settings);
       document.getElementById("settingsDialog").close();
       showToast("设置已保存");
-      loadFeed(false);
+      stopSSE();
+      loadFeed(false, false);
+      restartAutoRefresh();
     });
 
     // Reader dialog actions
@@ -806,13 +959,37 @@
     document.getElementById("syncJournalBtn").addEventListener("click", syncJournals);
     document.getElementById("exportJournalBtn").addEventListener("click", exportJournalsMarkdown);
 
+    // Battery-friendly visibility-aware real-time auto-refresh
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        if (Number(state.settings.autoRefreshSec ?? 30) > 0) {
+          loadFeed(false, true);
+        }
+        restartAutoRefresh();
+      } else {
+        restartAutoRefresh();
+      }
+    });
+
+    window.addEventListener("online", () => {
+      if (Number(state.settings.autoRefreshSec ?? 30) > 0) {
+        loadFeed(false, true);
+        restartAutoRefresh();
+      }
+    });
+
+    // Bridge for Redmi K70 native APK FeedPollService foreground push
+    window.omniAutoRefresh = () => loadFeed(false, true);
+
     // Register Service Worker for offline PWA support
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
 
     window.addEventListener("hashchange", handleDeepLinkHash);
-    loadFeed(false);
+    updateRefreshButtons();
+    loadFeed(false, false);
+    restartAutoRefresh();
   }
 
   document.addEventListener("DOMContentLoaded", init);

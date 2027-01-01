@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import queue
 import threading
 import time
 from datetime import datetime
@@ -33,11 +34,36 @@ logger = logging.getLogger("omni.server")
 
 DOCS_DIR = PROJECT_ROOT / "docs"
 _pipeline_lock = threading.Lock()
+_sse_lock = threading.Lock()
+_sse_clients: Set[queue.Queue] = set()
+
+
+def _broadcast_event(event_name: str, payload: dict) -> None:
+    msg = f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+    with _sse_lock:
+        dead = []
+        for q in list(_sse_clients):
+            try:
+                q.put_nowait(msg)
+            except queue.Full:
+                dead.append(q)
+        for q in dead:
+            _sse_clients.discard(q)
 
 
 def _safe_run(mode: str, dry_run_push: bool = False) -> dict:
     with _pipeline_lock:
-        return run_pipeline(mode=mode, dry_run_push=dry_run_push)
+        res = run_pipeline(mode=mode, dry_run_push=dry_run_push)
+    _broadcast_event(
+        "feed_updated",
+        {
+            "mode": mode,
+            "inserted_live": res.get("inserted_live", 0),
+            "total_exported": res.get("total_exported", 0),
+            "time_cst": datetime.now(CST).isoformat(timespec="seconds"),
+        },
+    )
+    return res
 
 
 def _scheduler_loop(cfg: Config, stop_event: threading.Event) -> None:
@@ -143,6 +169,39 @@ def make_handler(cfg: Config):
                     self.wfile.write(raw)
                 else:
                     self._send_json(404, {"error": "feed not generated yet"})
+                return
+
+            if path == "/api/stream":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                client_q: queue.Queue = queue.Queue(maxsize=16)
+                with _sse_lock:
+                    _sse_clients.add(client_q)
+                try:
+                    init_msg = (
+                        f"event: connected\ndata: "
+                        f"{json.dumps({'poll_minutes': cfg.breaking_poll_minutes, 'time_cst': datetime.now(CST).isoformat(timespec='seconds')}, ensure_ascii=False)}\n\n"
+                    )
+                    self.wfile.write(init_msg.encode("utf-8"))
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            chunk = client_q.get(timeout=25)
+                            self.wfile.write(chunk.encode("utf-8"))
+                            self.wfile.flush()
+                        except queue.Empty:
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    with _sse_lock:
+                        _sse_clients.discard(client_q)
                 return
 
             if path == "/api/journal":

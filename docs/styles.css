@@ -109,6 +109,48 @@ html, body {
   transform: scale(0.95);
 }
 
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.live-pill.is-live {
+  color: light-dark(#15803d, #4ade80);
+  border-color: color-mix(in srgb, light-dark(#16a34a, #4ade80) 35%, transparent);
+  background: color-mix(in srgb, light-dark(#16a34a, #4ade80) 11%, transparent);
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.live-pill.is-live .live-dot {
+  animation: livePulse 2s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.78); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-pill.is-live .live-dot { animation: none; }
+}
+
 .search-row {
   position: relative;
   max-width: 780px;
@@ -719,6 +761,10 @@ html, body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
+}
+
+.segmented.segmented-5 {
+  grid-template-columns: repeat(5, 1fr);
 }
 
 .seg-btn {
