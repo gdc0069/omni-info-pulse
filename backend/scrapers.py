@@ -22,18 +22,23 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-# Breaking / major alert keyword scoring
+# Breaking / major alert keyword scoring (Chinese + English + Japanese)
 P0_KEYWORDS = (
     "特大", "突发", "地震", "海啸", "红色预警", "橙色预警", "紧急通知", "重大突破",
     "国务院决定", "重磅发布", "降准", "降息", "美联储利率", "加息", "熔断", "暴跌",
     "暴涨", "停牌", "战争", "袭击", "导弹", "核电", "重大事故", "全国两会",
     "中央经济工作会议", "政治局会议", "新规施行", "官方通报",
+    "breaking", "urgent", "earthquake", "tsunami", "missile", "airstrike", "ceasefire",
+    "rate cut", "rate hike", "emergency", "pandemic", "nuclear", "速報", "緊急",
 )
 P1_KEYWORDS = (
     "重磅", "国务院", "央行", "发改委", "财政部", "工信部", "证监会", "外交部",
     "习近平", "李强", "新闻联播", "政策", "补贴", "以旧换新", "关税", "原油",
     "黄金", "汇率", "人工智能", "大模型", "芯片", "量子", "航天", "医保",
     "养老金", "房贷", "LPR", "CPI", "GDP", "PMI", "防骗", "预警", "召回",
+    "fed ", "federal reserve", "tariff", "inflation", "recession", "central bank",
+    "openai", "google", "apple", "nvidia", "nasa", "breakthrough", "who ", "treaty",
+    "sanctions", "election", "summit", "climate", "economy", "market",
 )
 
 # 24 Solar Terms approximate Gregorian dates (month, day, name, tcm_tip)
@@ -103,7 +108,7 @@ def _strip_html(text: str) -> str:
 
 def _score_priority(title: str, text: str = "", base_boost: int = 0) -> int:
     """Return 0 (P0 Breaking), 1 (P1 Important), or 2 (P2 Normal)."""
-    haystack = f"{title} {text[:240]}"
+    haystack = f"{title} {text[:240]}".lower()
     if base_boost >= 2 or any(kw in haystack for kw in P0_KEYWORDS):
         return 0
     if base_boost == 1 or any(kw in haystack for kw in P1_KEYWORDS):
@@ -363,92 +368,201 @@ def fetch_eastmoney_fastnews(limit: int = 12) -> List[FeedItem]:
 
 
 # ------------------------------------------------------------------------------
-# 5. Generic RSS 2.0 / Atom Feeds (36Kr, Huxiu, ITHome, Sspai, BBC Chinese)
+# 5. Universal RSS 2.0 / Atom / RDF 1.0 Feeds (Domestic + 19 Verified Global Sources)
+# Tuple: (source_label, url, category_slug, limit, lang, region, is_breaking_source)
 # ------------------------------------------------------------------------------
-RSS_FEEDS: List[Tuple[str, str, str, int]] = [
-    ("36氪", "https://36kr.com/feed", "business_tech_culture", 10),
-    ("虎嗅", "https://www.huxiu.com/rss/0.xml", "business_tech_culture", 8),
-    ("IT之家", "https://www.ithome.com/rss/", "business_tech_culture", 8),
-    ("少数派", "https://sspai.com/feed", "skills_breaking", 6),
-    ("BBC中文", "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml", "current_finance", 8),
+RSS_FEEDS: List[Tuple[str, str, str, int, str, str, bool]] = [
+    # --- 中文精选商业/科技/技能/国际 ---
+    ("36氪", "https://36kr.com/feed", "business_tech_culture", 8, "zh", "中国", False),
+    ("虎嗅", "https://www.huxiu.com/rss/0.xml", "business_tech_culture", 6, "zh", "中国", False),
+    ("IT之家", "https://www.ithome.com/rss/", "business_tech_culture", 6, "zh", "中国", False),
+    ("少数派", "https://sspai.com/feed", "skills_breaking", 5, "zh", "中国", False),
+    ("BBC中文", "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml", "current_finance", 6, "zh", "英国/全球", False),
+    # --- 全球重大突发与国际时事（自动翻译为中文）---
+    ("BBC World", "https://feeds.bbci.co.uk/news/world/rss.xml", "current_finance", 5, "en", "英国/全球", True),
+    ("The Guardian 卫报", "https://www.theguardian.com/world/rss", "political_trends", 4, "en", "英国/全球", False),
+    ("NYT 纽约时报", "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", "political_trends", 4, "en", "美国/全球", False),
+    ("Al Jazeera 半岛电视台", "https://www.aljazeera.com/xml/rss/all.xml", "current_finance", 4, "en", "中东/全球", True),
+    ("DW 德国之声", "https://rss.dw.com/rdf/rss-en-all", "political_trends", 4, "en", "德国/欧洲", False),
+    ("France 24", "https://www.france24.com/en/rss", "current_finance", 4, "en", "法国/欧洲", False),
+    ("NHK 日本放送协会", "https://www3.nhk.or.jp/rss/news/cat0.xml", "current_finance", 4, "ja", "日本/东亚", False),
+    # --- 全球金融经济与商业逻辑（自动翻译为中文）---
+    ("CNBC 全球财经", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362", "current_finance", 5, "en", "美国/全球", True),
+    ("Financial Times 金融时报", "https://www.ft.com/world?format=rss", "current_finance", 4, "en", "英国/全球", False),
+    ("The Economist 经济学人", "https://www.economist.com/business/rss.xml", "business_tech_culture", 4, "en", "英国/全球", False),
+    # --- 全球科技前沿与 AI（自动翻译为中文）---
+    ("TechCrunch", "https://techcrunch.com/feed/", "business_tech_culture", 4, "en", "美国/硅谷", False),
+    ("The Verge", "https://www.theverge.com/rss/index.xml", "business_tech_culture", 4, "en", "美国/科技", False),
+    ("MIT 科技评论", "https://www.technologyreview.com/feed/", "business_tech_culture", 4, "en", "美国/MIT", False),
+    ("Hacker News", "https://hnrss.org/frontpage", "business_tech_culture", 4, "en", "全球极客", False),
+    # --- 全球前沿科普、太空与健康（自动翻译为中文）---
+    ("Nature 自然杂志", "https://www.nature.com/nature.rss", "popular_science", 4, "en", "国际科研", False),
+    ("ScienceDaily 每日科学", "https://www.sciencedaily.com/rss/all.xml", "popular_science", 4, "en", "国际科研", False),
+    ("NASA 太空动态", "https://www.nasa.gov/rss/dyn/breaking_news.rss", "popular_science", 4, "en", "美国/NASA", False),
+    ("WHO 世界卫生组织", "https://www.who.int/rss-feeds/news-english.xml", "daily_life", 4, "en", "联合国/全球", False),
+    # --- 全球心理学、社会思考与外刊英语（自动翻译为中文）---
+    ("Aeon 全球思想", "https://aeon.co/feed.rss", "psych_edu", 4, "en", "国际人文", False),
 ]
 
 
-def _parse_rss(xml_text: str, source: str, category: str, limit: int) -> List[FeedItem]:
+def _local_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower() if "}" in tag else tag.lower()
+
+
+def _find_child_text(node: ET.Element, names: Tuple[str, ...]) -> str:
+    for child in node:
+        if _local_tag(child.tag) in names:
+            if child.text and child.text.strip():
+                return child.text.strip()
+            href = child.attrib.get("href")
+            if href:
+                return href.strip()
+    return ""
+
+
+def _parse_rss(
+    xml_text: str,
+    source: str,
+    category: str,
+    limit: int,
+    lang: str = "zh",
+    region: str = "中国",
+) -> List[FeedItem]:
     items: List[FeedItem] = []
     now = datetime.now(CST).isoformat(timespec="seconds")
     root = ET.fromstring(xml_text.strip())
-    entries = root.findall(".//item")
-    if not entries:
-        # Atom fallback
-        ns = {"atom": "http://www.w3.org/2005/Atom"}
-        entries = root.findall(".//atom:entry", ns)
+
+    # Universal extraction across RSS 2.0 (<item>), Atom (<entry>), and RDF/RSS 1.0 (<{ns}item>)
+    entries = [el for el in root.iter() if _local_tag(el.tag) in ("item", "entry")]
+
     for node in entries[:limit]:
-        title_el = node.find("title")
-        link_el = node.find("link")
-        desc_el = node.find("description")
-        pub_el = node.find("pubDate")
-        title = _strip_html(title_el.text if title_el is not None and title_el.text else "")
+        title = _strip_html(_find_child_text(node, ("title",)))
         if not title:
             continue
-        link = ""
-        if link_el is not None:
-            link = (link_el.text or link_el.attrib.get("href") or "").strip()
-        desc = _strip_html(desc_el.text if desc_el is not None and desc_el.text else "") or title
-        pub = _norm_time(pub_el.text if pub_el is not None and pub_el.text else "")
+        link = _find_child_text(node, ("link", "id"))
+        if link and not link.startswith("http"):
+            # Look for <link href="http..."> in Atom entries
+            for child in node:
+                if _local_tag(child.tag) == "link" and child.attrib.get("href", "").startswith("http"):
+                    link = child.attrib["href"].strip()
+                    break
+        desc = _strip_html(_find_child_text(node, ("description", "summary", "content", "encoded"))) or title
+        pub_raw = _find_child_text(node, ("pubdate", "published", "updated", "date"))
+        pub = _norm_time(pub_raw)
         prio = _score_priority(title, desc)
-        # Route science articles from ITHome/BBC to popular_science when matching
+
         target_cat = category
-        if any(k in title for k in ("太空", "NASA", "宇宙", "科研", "科学家", "量子", "基因", "考古", "化石", "生物学")):
+        title_lower = title.lower()
+        if any(
+            k in title_lower
+            for k in (
+                "太空", "nasa", "宇宙", "科研", "科学家", "量子", "基因", "考古", "化石",
+                "quantum", "space", "mars", "telescope", "genome", "species", "physics",
+            )
+        ):
             target_cat = "popular_science"
+
+        tags = [source]
+        if region != "中国":
+            tags.append(region)
+
         items.append(
             FeedItem(
                 id=FeedItem.make_id(target_cat, title, link),
                 category=target_cat,
                 title=title,
-                summary=desc[:180],
+                summary=desc[:240],
                 content=desc[:800],
                 source=source,
                 url=link,
                 published_at=pub,
                 fetched_at=now,
                 priority=prio,
-                tags=[source],
+                tags=tags,
+                original_title=title if lang != "zh" else "",
+                original_lang=lang,
+                region=region,
             )
         )
+
+        # Mirror 1 top international English essay/headline into category 14 (英语考本与实用外刊)
+        if lang == "en" and source in ("The Economist 经济学人", "Aeon 全球思想") and len(items) == 1:
+            items.append(
+                FeedItem(
+                    id=FeedItem.make_id("english_study", f"外刊精读|{title}", link),
+                    category="english_study",
+                    title=title,
+                    summary=desc[:240],
+                    content=desc[:800],
+                    source=f"外刊双语 · {source}",
+                    url=link,
+                    published_at=pub,
+                    fetched_at=now,
+                    priority=2,
+                    tags=["外刊双语", source],
+                    original_title=title,
+                    original_lang="en",
+                    region=region,
+                )
+            )
     return items
 
 
-def fetch_rss_sources() -> List[FeedItem]:
+def fetch_rss_sources(breaking_only: bool = False) -> List[FeedItem]:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    selected = [f for f in RSS_FEEDS if (not breaking_only or f[6])]
     items: List[FeedItem] = []
-    for source, url, cat, limit in RSS_FEEDS:
+
+    def _one(spec: Tuple[str, str, str, int, str, str, bool]) -> List[FeedItem]:
+        source, url, cat, limit, lang, region, _ = spec
         try:
-            xml_text = _http_get(url, timeout=12)
-            items.extend(_parse_rss(xml_text, source, cat, limit))
+            xml_text = _http_get(url, timeout=10)
+            return _parse_rss(xml_text, source, cat, limit, lang=lang, region=region)
         except Exception as exc:
             logger.warning("RSS source %s failed: %s", source, exc)
+            return []
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = [pool.submit(_one, spec) for spec in selected]
+        for fut in as_completed(futs):
+            try:
+                items.extend(fut.result())
+            except Exception:
+                continue
     return items
 
 
 def collect_live_news(breaking_only: bool = False) -> List[FeedItem]:
-    """Run all verified live scrapers and return normalized FeedItems."""
-    collected: List[FeedItem] = []
-    collected.extend(fetch_cctv_channels(breaking_only=breaking_only))
-    collected.extend(fetch_wallstreetcn_lives(limit=12 if breaking_only else 16))
-    collected.extend(fetch_eastmoney_fastnews(limit=10 if breaking_only else 14))
-    if not breaking_only:
-        collected.extend(fetch_gov_policies(limit=12))
-        collected.extend(fetch_rss_sources())
+    """Run all verified domestic + worldwide scrapers concurrently and return normalized FeedItems."""
+    from concurrent.futures import ThreadPoolExecutor
 
-    # Promote P0 CCTV / Gov breaking news into category 2 (重大消息实时推送) as well
+    collected: List[FeedItem] = []
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_cctv = pool.submit(fetch_cctv_channels, breaking_only)
+        f_wscn = pool.submit(fetch_wallstreetcn_lives, 12 if breaking_only else 16)
+        f_em = pool.submit(fetch_eastmoney_fastnews, 10 if breaking_only else 14)
+        f_rss = pool.submit(fetch_rss_sources, breaking_only)
+        f_gov = None if breaking_only else pool.submit(fetch_gov_policies, 12)
+
+        for fut in (f_cctv, f_wscn, f_em, f_rss, f_gov):
+            if fut is None:
+                continue
+            try:
+                collected.extend(fut.result())
+            except Exception as exc:
+                logger.warning("Collector worker failed: %s", exc)
+
+    # Promote P0 CCTV / Gov / Worldwide breaking news into category 2 (重大消息实时推送)
     mirrors: List[FeedItem] = []
     for it in collected:
-        if it.priority == 0 and it.category in ("cctv_news", "political_trends"):
+        if it.priority == 0 and it.category in ("cctv_news", "political_trends", "current_finance") and it.category != "skills_breaking":
+            prefix = "[全球突发] " if it.original_lang != "zh" else "[重大消息] "
             mirrors.append(
                 FeedItem(
-                    id=FeedItem.make_id("skills_breaking", f"[重大] {it.title}", it.url),
+                    id=FeedItem.make_id("skills_breaking", f"{prefix}{it.title}", it.url),
                     category="skills_breaking",
-                    title=f"[重大消息] {it.title}",
+                    title=f"{prefix}{it.title}",
                     summary=it.summary,
                     content=it.content,
                     source=it.source,
@@ -456,8 +570,11 @@ def collect_live_news(breaking_only: bool = False) -> List[FeedItem]:
                     published_at=it.published_at,
                     fetched_at=it.fetched_at,
                     priority=0,
-                    tags=["重大消息", it.source],
+                    tags=["重大消息", it.region, it.source][:4],
                     image=it.image,
+                    original_title=it.original_title,
+                    original_lang=it.original_lang,
+                    region=it.region,
                 )
             )
     collected.extend(mirrors)

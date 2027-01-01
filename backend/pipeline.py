@@ -15,6 +15,7 @@ from .knowledge_bank import build_daily_knowledge_items
 from .notifier import PushNotifier
 from .scrapers import collect_live_news, get_current_solar_term
 from .storage import FeedItem, Storage
+from .translator import AutoTranslator
 
 logging.basicConfig(
     level=logging.INFO,
@@ -62,19 +63,25 @@ def run_pipeline(mode: str = "all", dry_run_push: bool = False) -> dict:
     live_items = collect_live_news(breaking_only=breaking_only)
     logger.info("Scraped %d raw live items", len(live_items))
 
-    # Deduplicate near-identical headlines across sources before AI enrichment
+    # Deduplicate near-identical headlines across sources before translation & AI enrichment
     new_live: List[FeedItem] = []
     seen_local: set[str] = set()
     for it in live_items:
-        sig = f"{it.category}|{''.join(c for c in it.title if c.isalnum())[:22]}"
+        sig = f"{it.category}|{''.join(c for c in it.title.lower() if c.isalnum())[:22]}"
         if sig in seen_local:
             continue
         seen_local.add(sig)
         if not store.exists_similar_title(it.title):
             new_live.append(it)
-        else:
-            # Still upsert exact IDs to refresh summaries if needed
+        elif it.original_lang == "zh":
+            # Only refresh already-Chinese items in-place without overwriting translated global items
             store.upsert_item(it, preserve_pushed=True)
+
+    # 1.5 Automatic multi-language translation to Simplified Chinese (AI -> Free Google fallback + SQLite cache)
+    translated_count = 0
+    if new_live:
+        translator = AutoTranslator(store.conn, ai)
+        translated_count = translator.translate_items(new_live)
 
     # 2. AI enrichment on newly discovered high-value items
     if new_live and ai.is_enabled:
@@ -84,7 +91,7 @@ def run_pipeline(mode: str = "all", dry_run_push: bool = False) -> dict:
     for it in new_live:
         if store.upsert_item(it, preserve_pushed=True):
             inserted_count += 1
-    logger.info("Inserted %d new live items", inserted_count)
+    logger.info("Inserted %d new live items (%d global fields auto-translated to Chinese)", inserted_count, translated_count)
 
     # 3. Daily curated / AI-generated knowledge cards (skipped in breaking-only fast loop)
     if not breaking_only:

@@ -31,6 +31,9 @@ class FeedItem:
     image: str = ""
     pushed: bool = False
     pushed_at: str = ""
+    original_title: str = ""   # 外文原标题（自动翻译为中文后保留对照）
+    original_lang: str = "zh"  # 原始语种：zh / en / ja / de / fr / auto
+    region: str = "中国"       # 来源地区：中国 / 全球 / 欧美 / 日本 / 中东 / 国际科研
 
     @staticmethod
     def make_id(category: str, title: str, url: str = "") -> str:
@@ -66,7 +69,10 @@ class Storage:
                 ai_insight TEXT DEFAULT '',
                 image TEXT DEFAULT '',
                 pushed INTEGER DEFAULT 0,
-                pushed_at TEXT DEFAULT ''
+                pushed_at TEXT DEFAULT '',
+                original_title TEXT DEFAULT '',
+                original_lang TEXT DEFAULT 'zh',
+                region TEXT DEFAULT '中国'
             );
             CREATE INDEX IF NOT EXISTS idx_items_cat_pub ON items(category, published_at DESC);
             CREATE INDEX IF NOT EXISTS idx_items_prio_pub ON items(priority, published_at DESC);
@@ -89,6 +95,15 @@ class Storage:
             );
             """
         )
+        # Safe additive migration for existing SQLite databases
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(items)").fetchall()}
+        for col, ddl in (
+            ("original_title", "TEXT DEFAULT ''"),
+            ("original_lang", "TEXT DEFAULT 'zh'"),
+            ("region", "TEXT DEFAULT '中国'"),
+        ):
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE items ADD COLUMN {col} {ddl}")
         self.conn.commit()
 
     def _hydrate_from_feed_json_if_empty(self) -> None:
@@ -119,43 +134,55 @@ class Storage:
                     image=str(raw.get("image", "")),
                     pushed=bool(raw.get("pushed", False)),
                     pushed_at=str(raw.get("pushed_at", "")),
+                    original_title=str(raw.get("original_title", "")),
+                    original_lang=str(raw.get("original_lang", "zh")),
+                    region=str(raw.get("region", "中国")),
                 )
                 self.upsert_item(item, preserve_pushed=True)
             except Exception:
                 continue
 
     def exists_similar_title(self, title: str, within_hours: int = 36) -> bool:
-        """Prevent near-duplicate news across different sources."""
-        clean = "".join(ch for ch in title if ch.isalnum())[:24]
+        """Prevent near-duplicate news across different sources (checks both Chinese & original foreign titles)."""
+        clean = "".join(ch for ch in title.lower() if ch.isalnum())[:24]
         if len(clean) < 8:
             return False
         cutoff = (datetime.now(CST) - timedelta(hours=within_hours)).isoformat()
         rows = self.conn.execute(
-            "SELECT title FROM items WHERE fetched_at >= ?", (cutoff,)
+            "SELECT title, original_title FROM items WHERE fetched_at >= ?", (cutoff,)
         ).fetchall()
         for r in rows:
-            existing = "".join(ch for ch in r["title"] if ch.isalnum())[:24]
-            if existing == clean:
-                return True
+            for cand in (r["title"], r["original_title"]):
+                if not cand:
+                    continue
+                existing = "".join(ch for ch in cand.lower() if ch.isalnum())[:24]
+                if existing == clean:
+                    return True
         return False
 
     def upsert_item(self, item: FeedItem, preserve_pushed: bool = True) -> bool:
         """Insert or update an item. Returns True if this is a brand-new item."""
         existing = self.conn.execute(
-            "SELECT id, pushed, pushed_at, ai_insight FROM items WHERE id = ?", (item.id,)
+            "SELECT id, pushed, pushed_at, ai_insight, original_title, original_lang, region FROM items WHERE id = ?",
+            (item.id,),
         ).fetchone()
         if existing:
             pushed_val = existing["pushed"] if preserve_pushed else (1 if item.pushed else 0)
             pushed_at = existing["pushed_at"] if (preserve_pushed and existing["pushed"]) else item.pushed_at
             ai_insight = item.ai_insight or existing["ai_insight"]
+            orig_title = item.original_title or existing["original_title"] or ""
+            orig_lang = item.original_lang or existing["original_lang"] or "zh"
+            region = item.region or existing["region"] or "中国"
             self.conn.execute(
                 """
                 UPDATE items
-                SET summary = ?, content = ?, priority = MIN(priority, ?),
-                    tags_json = ?, ai_insight = ?, image = ?, pushed = ?, pushed_at = ?
+                SET title = ?, summary = ?, content = ?, priority = MIN(priority, ?),
+                    tags_json = ?, ai_insight = ?, image = ?, pushed = ?, pushed_at = ?,
+                    original_title = ?, original_lang = ?, region = ?
                 WHERE id = ?
                 """,
                 (
+                    item.title,
                     item.summary,
                     item.content,
                     item.priority,
@@ -164,6 +191,9 @@ class Storage:
                     item.image,
                     pushed_val,
                     pushed_at,
+                    orig_title,
+                    orig_lang,
+                    region,
                     item.id,
                 ),
             )
@@ -175,8 +205,8 @@ class Storage:
             INSERT INTO items (
                 id, category, title, summary, content, source, url,
                 published_at, fetched_at, priority, tags_json, ai_insight,
-                image, pushed, pushed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                image, pushed, pushed_at, original_title, original_lang, region
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 item.id,
@@ -194,6 +224,9 @@ class Storage:
                 item.image,
                 1 if item.pushed else 0,
                 item.pushed_at,
+                item.original_title,
+                item.original_lang,
+                item.region,
             ),
         )
         self.conn.commit()
@@ -226,6 +259,9 @@ class Storage:
             image=row["image"] or "",
             pushed=bool(row["pushed"]),
             pushed_at=row["pushed_at"] or "",
+            original_title=row["original_title"] or "",
+            original_lang=row["original_lang"] or "zh",
+            region=row["region"] or "中国",
         )
 
     def get_unpushed_breaking(self, limit: int = 8) -> List[FeedItem]:
@@ -270,7 +306,7 @@ class Storage:
         solar_term: str,
         ai_provider: str,
         channels: List[str],
-        max_per_category: int = 25,
+        max_per_category: int = 35,
     ) -> Dict[str, Any]:
         """Export a clean, bounded feed.json consumed by both GitHub Pages PWA and Redmi K70 APK."""
         all_items: List[Dict[str, Any]] = []
@@ -295,16 +331,18 @@ class Storage:
         breaking = [
             it for it in all_items if it["priority"] <= 1
         ][:12]
+        global_translated = sum(1 for it in all_items if it.get("original_lang", "zh") != "zh")
 
         now_str = datetime.now(CST).isoformat(timespec="seconds")
         payload: Dict[str, Any] = {
-            "schema_version": 1,
+            "schema_version": 2,
             "generated_at": now_str,
             "date_cst": datetime.now(CST).strftime("%Y-%m-%d"),
             "solar_term": solar_term,
             "ai_provider": ai_provider,
             "push_channels": channels,
             "total_items": len(all_items),
+            "global_translated_count": global_translated,
             "category_counts": cat_counts,
             "categories": [
                 {

@@ -352,6 +352,23 @@ html, body {
   border-radius: 6px;
 }
 
+.lang-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #0284c7 14%, transparent);
+  color: light-dark(#0369a1, #38bdf8);
+  white-space: nowrap;
+}
+
+.card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
 .card-title {
   margin: 0 0 6px;
   font-size: 1.02rem;

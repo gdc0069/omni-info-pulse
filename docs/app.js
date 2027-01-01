@@ -371,11 +371,25 @@
     badge.textContent = cat ? `${cat.num}. ${cat.icon} ${cat.name}` : item.category;
     top.appendChild(badge);
 
+    const rightBadges = document.createElement("span");
+    rightBadges.className = "card-badges";
+
+    if (item.original_lang && item.original_lang !== "zh") {
+      const langNames = { en: "英译中", ja: "日译中", de: "德译中", fr: "法译中", es: "西译中", auto: "外译中" };
+      const lp = document.createElement("span");
+      lp.className = "lang-pill";
+      lp.textContent = `🌍 ${item.region || "全球"} · ${langNames[item.original_lang] || "外译中"}`;
+      rightBadges.appendChild(lp);
+    }
+
     if (item.priority === 0 || item.priority === 1) {
       const prio = document.createElement("span");
       prio.className = item.priority === 0 ? "prio-p0" : "prio-p1";
       prio.textContent = item.priority === 0 ? "P0 重大突发" : "P1 重要必读";
-      top.appendChild(prio);
+      rightBadges.appendChild(prio);
+    }
+    if (rightBadges.childNodes.length) {
+      top.appendChild(rightBadges);
     }
 
     const title = document.createElement("h3");
@@ -398,7 +412,7 @@
     const meta = document.createElement("div");
     meta.className = "card-meta";
     const src = document.createElement("span");
-    src.textContent = item.source;
+    src.textContent = item.region && item.region !== "中国" ? `${item.source} (${item.region})` : item.source;
     const tm = document.createElement("time");
     tm.textContent = formatTime(item.published_at);
     meta.append(src, tm);
@@ -422,10 +436,11 @@
     const filtered = (state.feed?.items || []).filter((it) => {
       if (state.activeCategory !== "all" && it.category !== state.activeCategory) return false;
       if (state.activeGroup === "breaking" && it.priority > 1) return false;
+      if (state.activeGroup === "global" && (!it.original_lang || it.original_lang === "zh") && it.region === "中国") return false;
       if (state.activeGroup === "realtime" && catMap.get(it.category)?.group !== "realtime") return false;
       if (state.activeGroup === "knowledge" && catMap.get(it.category)?.group !== "knowledge") return false;
       if (q) {
-        const hay = `${it.title} ${it.summary} ${it.content} ${it.source} ${(it.tags || []).join(" ")}`.toLowerCase();
+        const hay = `${it.title} ${it.original_title || ""} ${it.summary} ${it.content} ${it.source} ${it.region || ""} ${(it.tags || []).join(" ")}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
@@ -502,7 +517,8 @@
       ? `${cat.num}. ${cat.icon} ${cat.name}`
       : item.category;
     document.getElementById("readerTitle").textContent = item.title;
-    document.getElementById("readerMeta").textContent = `${item.source} · ${formatTime(item.published_at)}`;
+    const regionPart = item.region && item.region !== "中国" ? ` · 🌍 ${item.region}` : "";
+    document.getElementById("readerMeta").textContent = `${item.source}${regionPart} · ${formatTime(item.published_at)}`;
 
     const insBox = document.getElementById("readerInsight");
     if (item.ai_insight) {
